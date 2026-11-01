@@ -526,39 +526,206 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     if (!els.playlistDetail.classList.contains("hidden")) renderPlaylistDetail();
   }
 
+  // Pick key expressions from the sentence's grammar/description notes.
+  // Each match is escaped before insertion into HTML, so CSV text stays inert.
   function highlightSentencePattern(sentence){
     const text=String(sentence.english||"");
-    const lines=String(sentence.description||"").split(/\r?\n/);
-    if(sentence.structure)lines.push(String(sentence.structure));
-    const phrases=[];
-    for(const line of lines){
-      // 설명의 한글 풀이를 제외하고 영어 구문의 고정된 앞부분만 선택합니다.
-      const pattern=line.replace(/^\s*(?:구문|패턴|기본\s*구문)\s*[:：]\s*/,"").trim();
-      if(!/^[A-Za-z]/.test(pattern))continue;
-      for(const portion of pattern.split(/\s*[;|]\s*/)){
-        const prefix=portion.split(/[+~～]/)[0].trim();
-        if(/[가-힣]/.test(prefix))continue;
-        const tokens=prefix.match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g)||[];
-        if(tokens.length<2)continue;
-        phrases.push(tokens.map(token=>token.replace(/['’]/g,"['’]")).join("\\s+"));
+    if(!text)return "";
+    const lines=[String(sentence.pattern||""),String(sentence.structure||""),
+      ...String(sentence.description||"").split(/\r?\n/)];
+    const expressionHeads=[];
+    for(let line of lines){
+      line=line.trim().replace(/^\s*(?:구문|패턴|기본\s*구문)\s*[:：]\s*/i,"");
+      if(!line)continue;
+      // Notes generally use "English expression: Korean meaning".
+      // Do not mistake Korean examples after the colon for the expression.
+      const head=line.split(/[:：]/,1)[0].replace(/\([^)]*\)/g,"").trim();
+      for(let fragment of head.split(/\s*[;|·]\s*|\s+\/\s+/)){
+        fragment=fragment.trim();
+        if(!fragment||/[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(fragment)){
+          // Keep grammar patterns with a variable object (e.g. want 사람 to).
+          fragment=fragment.replace(/(?:사람|목적어|대상|누군가|someone)/g,"SOMEONE");
+          // For other Korean grammar notes, use the English portion before +.
+          fragment=fragment.split(/\s*\+\s*/)[0].trim();
+        }
+        fragment=fragment.split(/\s*\+\s*/)[0].trim();
+        fragment=fragment.replace(/[.!?]+$/,"").trim();
+        if(!fragment||/[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(fragment)||fragment.length>90)continue;
+        expressionHeads.push(fragment);
       }
     }
-    if(!phrases.length)return escapeHtml(text);
+
+    const escapeRegExp=value=>value.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const irregular={
+      be:["am","is","are","was","were","been","being"],
+      go:["goes","going","went","gone"],
+      get:["gets","getting","got","gotten"],
+      give:["gives","giving","gave","given"],
+      take:["takes","taking","took","taken"],
+      make:["makes","making","made"],
+      have:["has","had","having"],
+      do:["does","did","doing","done"],
+      come:["comes","coming","came"],
+      run:["runs","running","ran"],
+      say:["says","said","saying"],
+      see:["sees","saw","seen","seeing"],
+      feel:["feels","felt","feeling"],
+      keep:["keeps","kept","keeping"],
+      leave:["leaves","left","leaving"],
+      think:["thinks","thought","thinking"],
+      stick:["sticks","stuck","sticking"],
+      put:["puts","putting"],
+      cut:["cuts","cutting"],
+      catch:["catches","caught","catching"],
+      find:["finds","found","finding"],
+      hold:["holds","held","holding"],
+      pay:["pays","paid","paying"],
+      know:["knows","knew","known","knowing"],
+      buy:["buys","bought","buying"],
+      stand:["stands","stood","standing"],
+      lose:["loses","lost","losing"],
+      wear:["wears","wore","worn","wearing"],
+      wake:["wakes","woke","woken","waking"],
+      drive:["drives","drove","driving"],
+      write:["writes","wrote","written","writing"],
+      become:["becomes","became","becoming"],
+      let:["lets","letting"],
+      grow:["grows","grew","grown","growing"],
+      sit:["sits","sat","sitting"],
+      meet:["meets","met","meeting"],
+      try:["tries","tried","trying"],
+      gain:["gains","gained","gaining"]
+    };
+    const regularVerb=word=>{
+      const w=word.toLowerCase();
+      const forms=new Set([w,...(irregular[w]||[])]);
+      if(!irregular[w]&&/^[a-z]{3,}$/.test(w)){
+        const consonantY=/[^aeiou]y$/.test(w);
+        forms.add(consonantY?w.slice(0,-1)+"ies":w+"s");
+        forms.add(consonantY?w.slice(0,-1)+"ied":w.endsWith("e")?w+"d":w+"ed");
+        forms.add(w.endsWith("ie")?w.slice(0,-2)+"ying":w.endsWith("e")?w.slice(0,-1)+"ing":w+"ing");
+        // A few common doubled consonants and spelling changes.
+        if(["stop","drop","plan","chat","slip","fit"].includes(w)){
+          forms.add(w+w.slice(-1)+"ed");forms.add(w+w.slice(-1)+"ing");
+        }
+        if(w==="try"){forms.add("tried");forms.add("trying");}
+        if(w==="debate"){forms.add("debating");}
+      }
+      return "(?:"+[...forms].map(escapeRegExp).sort((a,b)=>b.length-a.length).join("|")+")";
+    };
+    const patterns=[];
+    for(const raw of new Set(expressionHeads)){
+      // Prefixes such as -wise and -friendly attach to the preceding word.
+      if(/^-[a-z]{3,}$/i.test(raw)){
+        patterns.push("[a-z]+"+escapeRegExp(raw));continue;
+      }
+      const tokens=raw.match(/[a-z]+(?:[-'’][a-z]+)*/gi)||[];
+      if(!tokens.length||tokens.length>9)continue;
+      const generic=new Set(["a","an","the","i","you","we","he","she","it","to","of","on","in","at","for","by","or","and","is","are","be","do","so"]);
+      const importantShortWords=new Set(["as","if","by","for","until","when","over"]);
+      if(tokens.length===1 && !importantShortWords.has(tokens[0].toLowerCase()) &&
+         (generic.has(tokens[0].toLowerCase())||tokens[0].length<3))continue;
+      // Ignore letter codes from O-R-E-O, grammar placeholders etc.
+      if(tokens.every(t=>t.length===1))continue;
+      let words=tokens;
+      // "be stuck in" matches "I'm stuck in" without selecting the unrelated "I'm".
+      if(words[0].toLowerCase()==="be"&&words.length>1)words=words.slice(1);
+      const parts=words.map((word,i)=>{
+        const lower=word.toLowerCase();
+        if(lower==="oneself")return "(?:myself|yourself|himself|herself|ourselves|themselves|itself)";
+        if(word==="A"||word==="B"||["someone","somebody","something"].includes(lower)){
+          return "[a-z]+(?:['’][a-z]+)?(?:\\s+[a-z]+){0,3}";
+        }
+        if(lower==="one's"||lower==="one’s")return "(?:my|your|his|her|its|our|their|one's|someone's)";
+        return i===0 ? regularVerb(word) : escapeRegExp(word).replace(/[’']/g,"['’]");
+      });
+      patterns.push(parts.join("\\s+"));
+      if(words.length>=2 && !generic.has(words[words.length-1].toLowerCase()) &&
+         words[words.length-1].length>=4){
+        // Allow regular plural nouns, e.g. "TV shows" / "stuffed animals".
+        patterns.push([...parts.slice(0,-1),parts[parts.length-1]+"s?"].join("\\s+"));
+      }
+      // Separable phrasal verbs: "pick up" also matches "pick him up".
+      if(words.length===2 && ["up","down","off","out","on","over","in","away","back"].includes(words[1].toLowerCase())){
+        patterns.push(parts[0]+"\\s+(?:it|me|you|him|her|us|them|this|that)\\s+"+parts[1]);
+      }
+    }
+    if(expressionHeads.some(head=>/^it['’]s on me$/i.test(head))){
+      patterns.push("(?:is|are|was|were)\\s+on\\s+me");
+    }
+    // Common English construction variants that retain the same taught meaning.
+    if(expressionHeads.some(head=>/^for$/i.test(head))){
+      patterns.push("for\\s+(?:(?:my|your|his|her|our|their|a|an|the|this|that)\\s+)?[a-z]+");
+    }
+    if(expressionHeads.some(head=>/^how about we$/i.test(head))){
+      patterns.push("how\\s+about");
+    }
+    if(expressionHeads.some(head=>/^have a good chance of$/i.test(head))){
+      patterns.push("(?:have|has|had)\\s+a\\s+good\\s+chance(?:\\s+of)?");
+    }
+    if(expressionHeads.some(head=>/^(?:gain|lose) weight$/i.test(head))){
+      patterns.push("(?:gain|gains|gained|gaining|lose|loses|lost|losing)\\s+(?:some\\s+)?weight");
+    }
+    if(expressionHeads.some(head=>/^spare time$/i.test(head))){
+      patterns.push("spare\\s+(?:some\\s+)?(?:of\\s+your\\s+)?time");
+    }
+    if(expressionHeads.some(head=>/^pay attention to$/i.test(head))){
+      patterns.push("(?:pay|pays|paid|paying)\\s+(?:more\\s+|less\\s+|close\\s+)?attention\\s+to");
+    }
+    if(expressionHeads.some(head=>/^have control over$/i.test(head))){
+      patterns.push("(?:have|has|had)\\s+(?:(?:no|some|any|full|much)\\s+)?control\\s+over");
+    }
+    if(expressionHeads.some(head=>/^meet a a deadline$/i.test(head))){
+      patterns.push("(?:meet|meets|met|meeting)\\s+(?:(?:a|the)\\s+)?deadline");
+    }
+    if(expressionHeads.some(head=>/^ask if$/i.test(head))){
+      patterns.push("(?:ask|asks|asked|asking)\\s+(?:me|you|him|her|us|them)\\s+if");
+    }
+    if(expressionHeads.some(head=>/^not \.\.\. until$/i.test(head))){
+      patterns.push("until");
+    }
+    if(expressionHeads.some(head=>/^pick a over b$/i.test(head))){
+      patterns.push("over");
+    }
+    // Match the meaning-focused alternatives in the current study notes.
+    const notes=String(sentence.description||"");
+    if(/I'm stuffed/i.test(notes))patterns.push("stuffed");
+    if(/relief는\s*명사/.test(notes))patterns.push("relief");
+    if(/I thought\s*\.\.\.\s*would/i.test(notes))patterns.push("thought\\s+(?:[a-z]+\\s+){0,3}would");
+    if(/traffic은/.test(notes))patterns.push("traffic");
+    if(/spare\s*\(some\)\s*time/i.test(notes)){
+      patterns.push("spare\\s+(?:some\\s+)?(?:of\\s+your\\s+)?time");
+    }
+    if(/commit 시간 to/i.test(notes)){
+      patterns.push("(?:commit|commits|committed|committing)\\s+(?:more\\s+)?time\\s+to");
+    }
+    if(/be committed to/i.test(notes))patterns.push("committed");
+    if(/by\s*\+\s*시점/.test(notes))patterns.push("by");
+    if(/until\s*\+\s*시점/.test(notes))patterns.push("until");
+    if(/water·letter/i.test(notes))patterns.push("(?:water|letter)");
     const ranges=[];
-    for(const phrase of new Set(phrases)){
-      const matcher=new RegExp("\\b"+phrase+"(?![A-Za-z’'])","gi");
-      for(const match of text.matchAll(matcher)){
-        ranges.push({start:match.index,end:match.index+match[0].length});
-      }
+    for(const phrase of new Set(patterns)){
+      try{
+        const matcher=new RegExp("(?<![a-z])"+phrase+"(?![a-z])","gi");
+        for(const match of text.matchAll(matcher)){
+          ranges.push({start:match.index,end:match.index+match[0].length});
+        }
+      }catch(_){/* Ignore malformed notes, never prevent drawing sentences. */}
     }
-    ranges.sort((a,b)=>a.start-b.start || b.end-a.end);
-    let result="",end=0;
+    // Prefer the longest expressions over shorter overlapping ones.
+    ranges.sort((a,b)=>(b.end-b.start)-(a.end-a.start) || a.start-b.start);
+    const chosen=[];
     for(const range of ranges){
-      if(range.start<end)continue;
-      result+=escapeHtml(text.slice(end,range.start))+`<span class="pattern-highlight">${escapeHtml(text.slice(range.start,range.end))}</span>`;
-      end=range.end;
+      if(!chosen.some(p=>range.start<p.end&&range.end>p.start))chosen.push(range);
     }
-    return result+escapeHtml(text.slice(end));
+    chosen.sort((a,b)=>a.start-b.start);
+    let html="",position=0;
+    for(const range of chosen){
+      html+=escapeHtml(text.slice(position,range.start));
+      html+=`<span class="pattern-highlight">${escapeHtml(text.slice(range.start,range.end))}</span>`;
+      position=range.end;
+    }
+    return html+escapeHtml(text.slice(position));
   }
 
   function renderStudy() {

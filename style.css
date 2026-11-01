@@ -449,3 +449,19 @@ dialog{border:0;border-radius:22px;padding:0;width:min(calc(100% - 28px),460px);
 
 /* v01.043: only English pattern text within the playlist is colored blue. */
 .sentence-row .en .pattern-highlight{color:#1565c0;font-weight:inherit}
+
+
+/* v01.043: clearer key expressions in both views and darker Korean translation. */
+#studyView .english-text .pattern-highlight,
+#playlistView .sentence-row .en .pattern-highlight {
+  color: #1565c0;
+  font-weight: 800;
+}
+#studyView .korean-text:not(.korean-only) {
+  color: #38414b;
+  font-weight: 600;
+}
+#playlistView .sentence-row .kr {
+  color: #414b57;
+  font-weight: 600;
+}
