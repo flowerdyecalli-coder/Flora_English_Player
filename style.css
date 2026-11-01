@@ -446,3 +446,6 @@ dialog{border:0;border-radius:22px;padding:0;width:min(calc(100% - 28px),460px);
   .brand-header .brand-copy span{font-size:10px}
   .target-language-field select{max-width:81px;font-size:12px}
 }
+
+/* v01.043: only English pattern text within the playlist is colored blue. */
+.sentence-row .en .pattern-highlight{color:#1565c0;font-weight:inherit}

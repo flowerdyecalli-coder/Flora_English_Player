@@ -403,7 +403,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function init() {
     const version=document.querySelector(".version-badge");
-    if(version){version.textContent="v01.042";version.setAttribute("aria-label","실행 버전 v01.042");}
+    if(version){version.textContent="v01.043";version.setAttribute("aria-label","실행 버전 v01.043");}
     state.settings.autoRecord=false;
     for (let i=1;i<=10;i++) els.delaySelect.insertAdjacentHTML("beforeend", `<option value="${i}">${i}초</option>`);
     for (let i=5;i<=10;i++) {
@@ -528,17 +528,35 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function highlightSentencePattern(sentence){
     const text=String(sentence.english||"");
-    const description=String(sentence.description||"").split(/\r?\n/)[0];
-    const candidate=/[a-z]/i.test(description)?description:String(sentence.structure||"");
-    const prefix=candidate.replace(/^\s*(?:구문|패턴|기본\s*구문)\s*[:：]\s*/,"").split(/[+~～]/)[0].trim();
-    const tokens=prefix.match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g)||[];
-    if(!tokens.length||/[가-힣]/.test(prefix))return escapeHtml(text);
-    const phrase=tokens.map(token=>token.replace(/['’]/g,"['’]")).join("\\s+");
-    const matcher=new RegExp("\\b"+phrase+"(?![A-Za-z’'])","gi");
+    const lines=String(sentence.description||"").split(/\r?\n/);
+    if(sentence.structure)lines.push(String(sentence.structure));
+    const phrases=[];
+    for(const line of lines){
+      // 설명의 한글 풀이를 제외하고 영어 구문의 고정된 앞부분만 선택합니다.
+      const pattern=line.replace(/^\s*(?:구문|패턴|기본\s*구문)\s*[:：]\s*/,"").trim();
+      if(!/^[A-Za-z]/.test(pattern))continue;
+      for(const portion of pattern.split(/\s*[;|]\s*/)){
+        const prefix=portion.split(/[+~～]/)[0].trim();
+        if(/[가-힣]/.test(prefix))continue;
+        const tokens=prefix.match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g)||[];
+        if(tokens.length<2)continue;
+        phrases.push(tokens.map(token=>token.replace(/['’]/g,"['’]")).join("\\s+"));
+      }
+    }
+    if(!phrases.length)return escapeHtml(text);
+    const ranges=[];
+    for(const phrase of new Set(phrases)){
+      const matcher=new RegExp("\\b"+phrase+"(?![A-Za-z’'])","gi");
+      for(const match of text.matchAll(matcher)){
+        ranges.push({start:match.index,end:match.index+match[0].length});
+      }
+    }
+    ranges.sort((a,b)=>a.start-b.start || b.end-a.end);
     let result="",end=0;
-    for(const match of text.matchAll(matcher)){
-      result+=escapeHtml(text.slice(end,match.index))+`<span class="pattern-highlight">${escapeHtml(match[0])}</span>`;
-      end=match.index+match[0].length;
+    for(const range of ranges){
+      if(range.start<end)continue;
+      result+=escapeHtml(text.slice(end,range.start))+`<span class="pattern-highlight">${escapeHtml(text.slice(range.start,range.end))}</span>`;
+      end=range.end;
     }
     return result+escapeHtml(text.slice(end));
   }
@@ -765,7 +783,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         <input class="sentence-check" type="checkbox" ${checked?"checked":""} aria-label="문장 선택">
         <button class="play-one" data-action="play-one">▶</button>
         <div class="sentence-body" data-action="open-sentence">
-          <div class="en ${foreignSentence(s)?"":"no-translation"}">${escapeHtml(foreignSentence(s)||`${selectedTarget().name} 문장 없음`)}</div>
+          <div class="en ${foreignSentence(s)?"":"no-translation"}">${foreignSentence(s) && selectedTarget().field==="english" ? highlightSentencePattern(s) : escapeHtml(foreignSentence(s)||`${selectedTarget().name} 문장 없음`)}</div>
           ${s.korean ? `<div class="kr">${escapeHtml(s.korean)}</div>`:""}
           <div class="sentence-lesson">${escapeHtml(lessonDisplay(s.lesson))} · ${sentenceNumber(s)}번</div>
         </div>
