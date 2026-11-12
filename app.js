@@ -403,7 +403,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function init() {
     const version=document.querySelector(".version-badge");
-    if(version){version.textContent="v01.043";version.setAttribute("aria-label","실행 버전 v01.043");}
+    if(version){version.textContent="v01.043.1";version.setAttribute("aria-label","실행 버전 v01.043.1");}
     state.settings.autoRecord=false;
     for (let i=1;i<=10;i++) els.delaySelect.insertAdjacentHTML("beforeend", `<option value="${i}">${i}초</option>`);
     for (let i=5;i<=10;i++) {
@@ -1651,6 +1651,17 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   let playbackGeneration=0;
   const playbackCancellations=new Set();
 
+  // Some phones keep the low-volume call/recording output path after a mic session.
+  // Request the normal media/speaker path when the browser supports audioSession.
+  // Never override an ongoing recording's route.
+  function preferPlaybackAudioRoute(){
+    try{
+      if(navigator.audioSession && session.mediaRecorder?.state!=="recording"){
+        navigator.audioSession.type="playback";
+      }
+    }catch(error){console.debug("audio route unavailable",error);}
+  }
+
   function prepareSpeech() {
     if(!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) return false;
     try {
@@ -1674,6 +1685,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       if(!text){resolve();return;}
       if(session.stopRequested){reject(new Error("STOP"));return;}
       if(!prepareSpeech()){toast("이 브라우저에서는 음성 재생을 지원하지 않습니다.");resolve();return;}
+      preferPlaybackAudioRoute();
       setSpeechRecordingGate(true);
       let finished=false, attempt=0, active=false, elapsed=0, last=Date.now(), launchTimer, clock;
       const cancel=()=>finish(new Error("STOP"));
@@ -1691,6 +1703,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         setSpeechRecordingGate(true);
         const u=new SpeechSynthesisUtterance(text);
         u.lang=lang;u.rate=Number(state.settings.speed)||0.8;
+        u.volume=1; // Always request full browser TTS volume for each sentence.
         const voice=chooseVoice(lang);if(voice)u.voice=voice;
         u.onstart=()=>{if(id===attempt&&!session.paused)setStatus("🎧 재생 중");};
         u.onend=()=>{if(id===attempt&&!session.paused)finish();};
@@ -1709,7 +1722,9 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         last=now;
         if(elapsed>=estimated){attempt++;try{speechSynthesis.cancel();}catch{}finish();}
       },100);
-      try{speechSynthesis.cancel();}catch{}
+      // Do not cancel between normally completed sentences: on mobile this
+      // repeatedly releases/reacquires audio focus and can leave TTS very quiet.
+      // Cancel is still used for an explicit stop, pause, or a stalled utterance.
       launchTimer=setTimeout(start,90);
     });
   }
@@ -1750,6 +1765,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     session.stopRequested=true; session.paused=false; session.playing=false; session.currentPlayQueue=null;
     for(const cancel of [...playbackCancellations])cancel();
     try{window.speechSynthesis?.cancel();}catch{}
+    preferPlaybackAudioRoute();
     document.querySelectorAll("audio").forEach(audio=>audio.pause());
     if(session.timer){clearTimeout(session.timer);session.timer=null;}
     if(!options.keepRecording&&session.mediaRecorder?.state==="recording") session.mediaRecorder.stop();
@@ -1875,6 +1891,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         const rawBlob=new Blob(chunks,{type:rec.mimeType||chunks[0]?.type||"audio/webm"});
         stream.getTracks().forEach(t=>t.stop());
         session.recordGate=null;await captureContext.close().catch(()=>{});
+        preferPlaybackAudioRoute(); // Restore normal media output after mic capture.
         session.recordingSaving=true;
         setRecordButton("saving");
         try {
