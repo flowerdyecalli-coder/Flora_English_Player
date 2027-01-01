@@ -382,6 +382,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   if (!state.currentSentenceId && state.playlists[0]?.sentences[0]) state.currentSentenceId = state.playlists[0].sentences[0].id;
 
   recordPosition();
+  recordFilters();
 
   let session = {
     stopRequested: false, paused: false, playing: false, timer: null,
@@ -396,7 +397,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     favoriteBtn: $("#favoriteBtn"), currentSentenceLocation: $("#currentSentenceLocation"), englishText: $("#englishText"), koreanText: $("#koreanText"), descriptionArea: $("#descriptionArea"), descriptionText: $("#descriptionText"),
     playStatus: $("#playStatus"), timerText: $("#timerText"), countdownArea: $("#countdownArea"), countdownNumber: $("#countdownNumber"), countdownLabel: $("#countdownLabel"),
     repeatSelect: $("#repeatSelect"), delaySelect: $("#delaySelect"), speedSelect: $("#speedSelect"), languageSelect: $("#languageSelect"), targetLanguageSelect: $("#targetLanguageSelect"),
-    playlistCards: $("#playlistCards"), playlistDetail: $("#playlistDetail"), detailPlaylistName: $("#detailPlaylistName"),
+    playlistDropdown: $("#playlistDropdown"), playlistCards: $("#playlistCards"), playlistDetail: $("#playlistDetail"), detailPlaylistName: $("#detailPlaylistName"),
     detailTotal: $("#detailTotal"), sentenceList: $("#sentenceList"), sortSelect: $("#sortSelect"), playModeSelect: $("#playModeSelect"),
     lessonPicker: $("#lessonPicker"), numberPicker: $("#numberPicker"),
     selectedCount: $("#selectedCount"), recordingList: $("#recordingList"), recordingCount: $("#recordingCount"),
@@ -408,8 +409,10 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function init() {
     const version=document.querySelector(".version-badge");
-    if(version){version.textContent="v01.063";version.setAttribute("aria-label","실행 버전 v01.063");}
+    if(version){version.textContent="v01.065";version.setAttribute("aria-label","실행 버전 v01.065");}
     state.settings.autoRecord=false;
+    // An emptied lesson/number selection is not carried into the next visit.
+    state.lessonSelectionNone=false;state.numberSelectionNone=false;
     for (let i=1;i<=10;i++) els.delaySelect.insertAdjacentHTML("beforeend", `<option value="${i}">${i}초</option>`);
     for (let i=5;i<=10;i++) {
       const v = (i/10).toFixed(1);
@@ -444,8 +447,14 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     const p=currentPlaylist();
     if(p?.sentences?.some(s=>s.id===state.currentSentenceId))p.lastSentenceId=state.currentSentenceId;
   }
+  // Each playlist also remembers its own lesson/number selection.
+  function recordFilters() {
+    const p=currentPlaylist();
+    if(p)p.savedFilters={lessons:state.lessonSelectionNone?[]:[...(state.selectedLessons||[])],numbers:state.numberSelectionNone?[]:getSelectedNumbers()};
+  }
   function saveState() {
     recordPosition();
+    recordFilters();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }
 
@@ -574,6 +583,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   function renderAll() {
     renderStudy();
     renderPlaylists();
+    if (showCurrentPlaylist()) return;
     if (els.playlistDetail.classList.contains("hidden")) return;
     // Large lists are slow to draw, so wait until the list is on screen again.
     if ($("#playlistView").classList.contains("active")) renderPlaylistDetail();
@@ -838,12 +848,25 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     els.koreanText.classList.toggle("hidden",language==="EN"||!s.korean);
   }
 
+  // The combo always shows the current playlist, so its contents belong below it.
+  // Returns true when it had to open (and draw) the detail section.
+  function showCurrentPlaylist() {
+    if(!$("#playlistView").classList.contains("active")||els.playlistDropdown.open||!currentPlaylist()||!els.playlistDetail.classList.contains("hidden"))return false;
+    els.playlistDetail.classList.remove("hidden");renderPlaylistDetail();
+    return true;
+  }
+  function renderPlaylistSummary() {
+    const p=currentPlaylist(),checked=state.selectedPlaylistIds.length;
+    $("#playlistDropdownName").textContent=p?p.name:"플레이리스트 없음";
+    $("#playlistDropdownCount").textContent=checked?`${checked}개 선택됨`:`전체 ${state.playlists.length}개`;
+    if(!p)els.playlistDetail.classList.add("hidden");
+  }
   function renderPlaylists() {
     state.selectedPlaylistIds = Array.isArray(state.selectedPlaylistIds) ? state.selectedPlaylistIds : [];
     els.playlistCards.innerHTML = state.playlists.length ? state.playlists.map(p=>{
       const reviewCount = p.sentences.filter(s=>s.review).length;
       const currentIdx = p.id===state.currentPlaylistId ? Math.max(0,p.sentences.findIndex(s=>s.id===state.currentSentenceId))+1 : 0;
-      return `<article class="playlist-card" data-playlist-id="${p.id}">
+      return `<article class="playlist-card ${p.id===currentPlaylist()?.id?"current":""}" data-playlist-id="${p.id}">
         <input class="playlist-check" type="checkbox" data-playlist-check="${p.id}" ${state.selectedPlaylistIds.includes(p.id)?"checked":""} aria-label="플레이리스트 선택">
         <button class="play-mini" data-action="play-playlist">▶</button>
         <div class="card-main" data-action="open-playlist">
@@ -853,6 +876,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         <div class="playlist-card-actions"><button type="button" class="playlist-share-btn" data-action="share-playlist">공유</button><button type="button" class="menu" data-action="rename-playlist" aria-label="플레이리스트 이름 변경" title="이름 변경">✎</button></div>
       </article>`;
     }).join("") : `<p class="muted">플레이리스트가 없습니다.</p>`;
+    renderPlaylistSummary();
     const backupBtn=$("#backupPlaylistsBtn");
     if(backupBtn)backupBtn.textContent=state.selectedPlaylistIds.length?`백업 (${state.selectedPlaylistIds.length})`:"백업";
     const delBtn=$("#deletePlaylistsBtn");
@@ -911,11 +935,16 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   function getSelectedNumbers(){
     return Array.isArray(state.selectedNumbers)&&state.selectedNumbers.length ? state.selectedNumbers.map(String) : state.selectedNumber ? [String(state.selectedNumber)] : [];
   }
-  // Lesson/number filters belong to one playlist; clear them when moving to another.
-  function resetPlaylistFilters(){
+  // Lesson/number filters belong to one playlist; bring back the ones saved for it.
+  // Call this before saveState() whenever the current playlist changes.
+  function restorePlaylistFilters(p){
+    const saved=p?.savedFilters||{};
     state.reviewOnly=false;state.selectedSentenceIds=[];
-    state.selectedLessons=[];state.lessonSelectionNone=false;
-    state.selectedNumber="";state.selectedNumbers=[];state.numberSelectionNone=false;
+    state.selectedLessons=Array.isArray(saved.lessons)?[...saved.lessons]:[];state.lessonSelectionNone=false;
+    state.selectedNumber="";state.selectedNumbers=Array.isArray(saved.numbers)?saved.numbers.map(String):[];state.numberSelectionNone=false;
+    pruneLessonSelection(p);
+    // Saved numbers that no longer exist must not leave an empty list.
+    if(state.selectedNumbers.length&&!sortedSentences(p).length)state.selectedNumbers=[];
   }
   function commitNumberSelection(){
     state.selectedSentenceIds=[];
@@ -1091,7 +1120,13 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     $("#addPlaylistBtn").addEventListener("click",()=>els.playlistDialog.showModal());
     $("#deletePlaylistsBtn").addEventListener("click", deleteSelectedPlaylists);
     $("#backupPlaylistsBtn").addEventListener("click", backupPlaylists);
-    $("#closePlaylistDetail").addEventListener("click",()=>els.playlistDetail.classList.add("hidden"));
+    $("#closePlaylistDetail").addEventListener("click",()=>{els.playlistDetail.classList.add("hidden");els.playlistDropdown.open=true;});
+    els.playlistDropdown.addEventListener("toggle",()=>{
+      if(!els.playlistDropdown.open){showCurrentPlaylist();return;}
+      const card=els.playlistCards.querySelector(".current");
+      if(card)els.playlistCards.scrollTop+=card.getBoundingClientRect().top-els.playlistCards.getBoundingClientRect().top-8;
+    });
+    els.playlistDropdown.addEventListener("keydown",e=>{if(e.key==="Escape"){els.playlistDropdown.open=false;$("#playlistDropdownSummary").focus();}});
     $("#addSentenceBtn").addEventListener("click",()=>openSentenceDialog());
 
 
@@ -1265,6 +1300,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     els.views.forEach(v=>v.classList.toggle("active",v.id===viewId));
     els.navBtns.forEach(b=>b.classList.toggle("active",b.dataset.view===viewId));
     if (viewId==="recordingsView") renderRecordings();
+    if (viewId==="playlistView"&&showCurrentPlaylist()) return;
     if (viewId==="playlistView"&&session.detailStale&&!els.playlistDetail.classList.contains("hidden")) renderPlaylistDetail();
   }
 
@@ -1276,7 +1312,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     state.playlists=state.playlists.filter(p=>!ids.includes(p.id));
     state.selectedPlaylistIds=[];
     if(!state.playlists.some(p=>p.id===state.currentPlaylistId)){
-      stopEverything();resetPlaylistFilters();
+      stopEverything();restorePlaylistFilters(state.playlists[0]);
       state.currentPlaylistId=state.playlists[0]?.id||null;
       state.currentSentenceId=restoredSentenceId(state.playlists[0]);
       state.currentIndex=0;
@@ -1315,8 +1351,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     if(!state.playlists.some(playlist=>playlist.id===state.currentPlaylistId)){
       stopEverything();state.currentPlaylistId=state.playlists[0]?.id||null;
       state.currentSentenceId=restoredSentenceId(state.playlists[0]);state.currentIndex=0;
-      state.selectedSentenceIds=[];state.selectedLessons=[];state.lessonSelectionNone=false;
-      state.selectedNumbers=[];state.selectedNumber="";state.numberSelectionNone=false;state.reviewOnly=false;
+      restorePlaylistFilters(state.playlists[0]);
     }
     saveState();$("#playlistEditorDialog").close();renderAll();toast("플레이리스트를 수정했습니다.");
   }
@@ -1398,11 +1433,12 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       return;
     }
 
+    els.playlistDropdown.open=false;
     if(session.playing&&p.id===state.currentPlaylistId&&!e.target.closest('[data-action="play-playlist"]')){
       els.playlistDetail.classList.remove("hidden");renderPlaylistDetail();return;
     }
     stopEverything();
-    if(p.id!==state.currentPlaylistId)resetPlaylistFilters();
+    if(p.id!==state.currentPlaylistId||!e.target.closest('[data-action="play-playlist"]'))restorePlaylistFilters(p);
     state.currentPlaylistId=p.id;
     state.currentSentenceId=restoredSentenceId(p);
     state.currentIndex=0;
@@ -1411,8 +1447,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     if (e.target.closest('[data-action="play-playlist"]')) {
       switchView("studyView"); renderAll(); startPlaylistPractice();
     } else {
-      state.reviewOnly=false; state.selectedSentenceIds=[]; state.selectedLessons=[];state.lessonSelectionNone=false; state.selectedNumber="";state.selectedNumbers=[];state.numberSelectionNone=false;
-      els.playlistDetail.classList.remove("hidden"); renderPlaylistDetail(); renderStudy();
+      els.playlistDetail.classList.remove("hidden"); renderPlaylistDetail(); renderStudy(); renderPlaylists();
     }
   }
 
@@ -1543,7 +1578,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     // Register only when ready, so a failed import leaves nothing behind.
     const activate=()=>{
       if(isNew)state.playlists.push(p);
-      stopEverything();resetPlaylistFilters();
+      stopEverything();restorePlaylistFilters(p);
       state.currentPlaylistId=p.id;state.currentSentenceId=restoredSentenceId(p);state.currentIndex=0;
     };
     if(file) {
@@ -1553,7 +1588,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         catch(error){
           state.playlists=state.playlists.filter(x=>x!==p);
           state.currentPlaylistId=state.playlists[0]?.id||null;state.currentSentenceId=restoredSentenceId(state.playlists[0]);
-          renderAll();
+          restorePlaylistFilters(state.playlists[0]);renderAll();
           throw new Error("저장 공간이 부족해 가져오지 못했습니다.");
         }
         renderAll();
