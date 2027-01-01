@@ -409,7 +409,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function init() {
     const version=document.querySelector(".version-badge");
-    if(version){version.textContent="v01.066";version.setAttribute("aria-label","실행 버전 v01.066");}
+    if(version){version.textContent="v01.067";version.setAttribute("aria-label","실행 버전 v01.067");}
     state.settings.autoRecord=false;
     // An emptied lesson/number selection is not carried into the next visit.
     state.lessonSelectionNone=false;state.numberSelectionNone=false;
@@ -801,7 +801,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   }
 
   function renderStudy() {
-    requestAnimationFrame(fitLandscapeSentences);
+    requestAnimationFrame(fitStudyLayout);
     const p = currentPlaylist();
     const s = currentSentence();
     els.currentPlaylistName.textContent = p?.name || "플레이리스트 없음";
@@ -834,7 +834,9 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       els.englishText.textContent=`${selectedTarget().name} 문장이 없습니다. 문장 수정 또는 CSV 파일에서 추가해 주세요.`;
     }
     els.koreanText.textContent = s.korean || "";
-    els.descriptionText.textContent = s.description || "";
+    const description=s.description||"";
+    // Start a new description from the top; keep the scroll position otherwise.
+    if(els.descriptionText.textContent!==description){els.descriptionText.textContent=description;els.descriptionText.scrollTop=0;}
     els.descriptionArea.classList.toggle("hidden", !s.description || state.settings.showInfo===false);
     els.favoriteBtn.textContent = s.review ? "★" : "☆";
     els.favoriteBtn.classList.toggle("active", !!s.review);
@@ -1092,8 +1094,8 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   function bindEvents() {
     bindPlaylistEditor();
     bindSwipeNavigation();
-    window.addEventListener("resize",()=>requestAnimationFrame(fitLandscapeSentences));
-    document.fonts?.ready.then(()=>requestAnimationFrame(fitLandscapeSentences));
+    window.addEventListener("resize",()=>requestAnimationFrame(fitStudyLayout));
+    document.fonts?.ready.then(()=>requestAnimationFrame(fitStudyLayout));
     // Keep playback running when the page is hidden or another app is opened.
     // The user can stop playback with the stop button.
     els.navBtns.forEach(btn=>btn.addEventListener("click",()=>switchView(btn.dataset.view)));
@@ -1211,6 +1213,26 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     }
   }
 
+  function fitStudyLayout(){fitLandscapeSentences();keepPlayButtonVisible();}
+  // The play button must stay on screen: shorten the description first, then let
+  // the player card stick so that its button row sits just above the bottom menu.
+  function keepPlayButtonVisible(){
+    if(!$("#studyView").classList.contains("active"))return;
+    const card=$("#studyView .player-card"),text=els.descriptionText,scroll=text.scrollTop;
+    const menuTop=$(".bottom-nav").getBoundingClientRect().top;
+    text.style.maxHeight="";card.style.position="static";
+    const box=card.getBoundingClientRect(),play=$("#playBtn").getBoundingClientRect();
+    const overflow=box.bottom+window.scrollY-(menuTop-8);
+    if(overflow>0&&text.clientHeight){
+      const line=parseFloat(getComputedStyle(text).lineHeight)||24;
+      const height=Math.max(line*2.5,text.clientHeight-overflow);
+      if(height<text.clientHeight)text.style.maxHeight=`${Math.floor(height)}px`;
+    }
+    text.scrollTop=scroll;
+    card.style.bottom=`${Math.round(window.innerHeight-menuTop+10-(box.bottom-play.bottom))}px`;
+    card.style.position="";
+  }
+
   function swipeDestination(viewId,dx,dy){
     if(Math.abs(dx)<48||Math.abs(dx)<Math.abs(dy)*1.4)return null;
     if(viewId==="studyView"&&dx<0)return "playlistView";
@@ -1271,6 +1293,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     if(viewId!=="playlistView"&&viewId!=="studyView")stopEverything();
     els.views.forEach(v=>v.classList.toggle("active",v.id===viewId));
     els.navBtns.forEach(b=>b.classList.toggle("active",b.dataset.view===viewId));
+    if (viewId==="studyView") fitStudyLayout();
     if (viewId==="recordingsView") renderRecordings();
     if (viewId==="playlistView"&&showCurrentPlaylist()) return;
     if (viewId==="playlistView"&&session.detailStale&&!els.playlistDetail.classList.contains("hidden")) renderPlaylistDetail();
