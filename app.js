@@ -409,7 +409,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function init() {
     const version=document.querySelector(".version-badge");
-    if(version){version.textContent="v01.067";version.setAttribute("aria-label","실행 버전 v01.067");}
+    if(version){version.textContent="v01.068";version.setAttribute("aria-label","실행 버전 v01.068");}
     state.settings.autoRecord=false;
     // An emptied lesson/number selection is not carried into the next visit.
     state.lessonSelectionNone=false;state.numberSelectionNone=false;
