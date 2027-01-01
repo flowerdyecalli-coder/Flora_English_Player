@@ -482,8 +482,8 @@ dialog{border:0;border-radius:22px;padding:0;width:min(calc(100% - 28px),460px);
 .playlist-dropdown summary::after{content:"▾";flex-shrink:0;font-size:18px}
 .playlist-dropdown[open] summary::after{content:"▴"}
 .playlist-dropdown summary:focus-visible{outline:2px solid #2d6985;outline-offset:2px}
-#playlistDropdownName{flex:1;min-width:0;font-size:19px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#playlistDropdownCount{flex-shrink:0;font-size:13px}
-.playlist-dropdown .playlist-cards{margin-top:6px;padding:7px;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;background:#fff;border:1px solid #d5e1ea;border-radius:12px}
-.playlist-dropdown .playlist-card{box-shadow:none;cursor:pointer}
-.playlist-dropdown .playlist-card.current{background:#e8f1f8;border-color:#9fbfd2}
+#playlistDropdownName{flex:1;min-width:0;font-size:19px;font-weight:700;color:var(--text);line-height:1.35;overflow-wrap:anywhere}
+.playlist-dropdown .playlist-cards{gap:2px!important;margin-top:6px;padding:7px;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;background:#fff;border:1px solid #d5e1ea;border-radius:12px}
+.playlist-option{display:block;width:100%;min-height:46px;padding:10px 12px;border:0;border-radius:9px;background:transparent;color:var(--text);font-size:18px;font-weight:600;line-height:1.35;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.playlist-option.current{background:#e8f1f8;font-weight:800}
+.playlist-option:focus-visible{outline:2px solid #2d6985;outline-offset:-2px}
