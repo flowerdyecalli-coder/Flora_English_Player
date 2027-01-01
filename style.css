@@ -479,13 +479,13 @@ dialog{border:0;border-radius:22px;padding:0;width:min(calc(100% - 28px),460px);
 
 /* v01.065: playlist list folds into a combo box. */
 .playlist-dropdown{margin-top:16px}
-.playlist-dropdown summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;background:#e8f1f8;border:1px solid #d5e1ea;border-radius:12px;padding:11px 14px;min-height:50px;color:#365369}
+.playlist-dropdown summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;background:#2d6985;border:1px solid #2d6985;border-radius:12px;padding:11px 14px;min-height:50px;color:#fff}
 .playlist-dropdown summary::-webkit-details-marker{display:none}
 .playlist-dropdown summary::after{content:"▾";flex-shrink:0;font-size:18px}
 .playlist-dropdown[open] summary::after{content:"▴"}
 .playlist-dropdown summary:focus-visible{outline:2px solid #2d6985;outline-offset:2px}
-#playlistDropdownName{flex:1;min-width:0;font-size:19px;font-weight:700;color:var(--text);line-height:1.35;overflow-wrap:anywhere}
-.playlist-dropdown .playlist-cards{gap:2px!important;margin-top:6px;padding:7px;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;background:#fff;border:1px solid #d5e1ea;border-radius:12px}
+#playlistDropdownName{flex:1;min-width:0;font-size:19px;font-weight:700;color:#fff;line-height:1.35;overflow-wrap:anywhere}
+.playlist-dropdown .playlist-cards{gap:2px!important;margin-top:6px;padding:7px;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;background:#fff;border:2px solid #2d6985;border-radius:12px}
 .playlist-option{display:block;width:100%;min-height:46px;padding:10px 12px;border:0;border-radius:9px;background:transparent;color:var(--text);font-size:18px;font-weight:600;line-height:1.35;text-align:left;overflow-wrap:anywhere;cursor:pointer}
-.playlist-option.current{background:#e8f1f8;font-weight:800}
+.playlist-option.current{background:#cfe2ee;font-weight:800}
 .playlist-option:focus-visible{outline:2px solid #2d6985;outline-offset:-2px}
