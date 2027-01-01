@@ -314,6 +314,9 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   const DB_NAME = "FloraEnglishPlayerDB";
   const DB_VERSION = 1;
   const RECORDING_STORE = "recordings";
+  const highlightCache=new WeakMap();
+  const UNCATEGORIZED = "미분류";
+  const LESSON_KEY_SEPARATOR = "␟";
   const TARGET_LANGUAGES = Object.freeze({
     en: { name: "영어", short: "영", field: "english", voice: "en-US" },
     ja: { name: "일본어", short: "일", field: "japanese", voice: "ja-JP" },
@@ -378,6 +381,8 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   if (!state.currentPlaylistId && state.playlists[0]) state.currentPlaylistId = state.playlists[0].id;
   if (!state.currentSentenceId && state.playlists[0]?.sentences[0]) state.currentSentenceId = state.playlists[0].sentences[0].id;
 
+  recordPosition();
+
   let session = {
     stopRequested: false, paused: false, playing: false, timer: null,
     mediaRecorder: null, mediaStream: null, chunks: [], recordingStartedAt: 0,
@@ -403,7 +408,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function init() {
     const version=document.querySelector(".version-badge");
-    if(version){version.textContent="v01.043.1";version.setAttribute("aria-label","실행 버전 v01.043.1");}
+    if(version){version.textContent="v01.063";version.setAttribute("aria-label","실행 버전 v01.063");}
     state.settings.autoRecord=false;
     for (let i=1;i<=10;i++) els.delaySelect.insertAdjacentHTML("beforeend", `<option value="${i}">${i}초</option>`);
     for (let i=5;i<=10;i++) {
@@ -434,7 +439,13 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       playlists: Array.isArray(saved.playlists) ? saved.playlists : base.playlists
     };
   }
+  // Each playlist remembers its own last sentence.
+  function recordPosition() {
+    const p=currentPlaylist();
+    if(p?.sentences?.some(s=>s.id===state.currentSentenceId))p.lastSentenceId=state.currentSentenceId;
+  }
   function saveState() {
+    recordPosition();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }
 
@@ -448,7 +459,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       const groupUsed = new Map();
       const ordered = [...(playlist.sentences || [])].sort((a,b)=>(Number(a.order)||0)-(Number(b.order)||0));
       for (const s of ordered) {
-        const lesson = lessonLabel(s.lesson);
+        const lesson = sentenceCategory(s)+LESSON_KEY_SEPARATOR+lessonLabel(s.lesson);
         if (!groupUsed.has(lesson)) groupUsed.set(lesson, new Set());
         const used = groupUsed.get(lesson);
         let n = Number(s.number);
@@ -479,35 +490,75 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     const n=lessonNumber(value);
     return n===9999 ? (String(value||"").trim() || "기타") : `DAY ${String(n).padStart(3,"0")}`;
   }
+  // CATEGORY is optional. With fewer than two distinct values (blank counts as
+  // "미분류" only next to real values) a playlist behaves exactly as before.
+  function sentenceCategory(s){return String(s?.category||"").trim();}
+  function categoryName(s){return sentenceCategory(s)||UNCATEGORIZED;}
+  function playlistCategories(playlist){
+    const sentences=playlist?.sentences||[];
+    if(!sentences.some(sentenceCategory))return [];
+    const names=[...new Set(sentences.map(categoryName))];
+    return names.length>1?names:[];
+  }
+  function selectedCategory(playlist){
+    const saved=playlist?.selectedCategory;
+    return saved&&playlistCategories(playlist).includes(saved)?saved:"";
+  }
+  function categorySentences(playlist){
+    const category=selectedCategory(playlist);
+    return category?playlist.sentences.filter(s=>categoryName(s)===category):[...(playlist?.sentences||[])];
+  }
+  // A lesson is CATEGORY + DAY when categories are in use, otherwise just DAY.
+  function lessonKey(s,categorized){
+    return (categorized?categoryName(s)+LESSON_KEY_SEPARATOR:"")+lessonLabel(s.lesson);
+  }
+  function lessonFromKey(key){return String(key).split(LESSON_KEY_SEPARATOR).pop();}
+  function sortByLesson(playlist,sentences,descending=false){
+    const rank=new Map(playlistCategories(playlist).map((name,index)=>[name,index]));
+    const rows=sentences.map(s=>({s,category:rank.get(categoryName(s))??0,lesson:lessonNumber(s.lesson),label:lessonLabel(s.lesson),number:sentenceNumber(s),order:Number(s.order)||0}));
+    rows.sort((a,b)=>a.category-b.category||a.lesson-b.lesson||a.label.localeCompare(b.label)||a.number-b.number||a.order-b.order);
+    if(descending)rows.reverse();
+    return rows.map(row=>row.s);
+  }
   function playlistLessons(playlist=currentPlaylist()) {
     if(!playlist) return [];
-    const map=new Map();
-    for(const s of playlist.sentences){
+    const categorized=playlistCategories(playlist).length>0;
+    const lessons=new Map(),categoriesByLabel=new Map();
+    for(const s of sortByLesson(playlist,categorySentences(playlist))){
+      const key=lessonKey(s,categorized);
+      if(lessons.has(key))continue;
       const label=lessonLabel(s.lesson);
-      if(!map.has(label)) map.set(label, lessonNumber(s.lesson));
+      lessons.set(key,{key,label,category:categoryName(s)});
+      categoriesByLabel.set(label,(categoriesByLabel.get(label)||0)+1);
     }
-    return [...map.entries()].sort((a,b)=>a[1]-b[1] || a[0].localeCompare(b[0])).map(x=>x[0]);
+    // Name the category only where the same DAY exists in several of them.
+    return [...lessons.values()].map(item=>({key:item.key,
+      text:(categoriesByLabel.get(item.label)>1?`${item.category} · `:"")+lessonOptionText(item.label)}));
+  }
+  function restoredSentenceId(playlist){
+    const scope=categorySentences(playlist);
+    return (scope.find(s=>s.id===playlist?.lastSentenceId)||scope[0])?.id||null;
+  }
+  // Editing can remove a category or lesson that is still selected.
+  function pruneLessonSelection(playlist){
+    const keys=new Set(playlistLessons(playlist).map(item=>item.key));
+    state.selectedLessons=(state.selectedLessons||[]).filter(key=>keys.has(key));
   }
   function sortedSentences(playlist = currentPlaylist()) {
     if (!playlist) return [];
     if(state.lessonSelectionNone||state.numberSelectionNone)return [];
-    let list = [...playlist.sentences];
+    let list = categorySentences(playlist);
     if (state.selectedLessons?.length) {
       const selected = new Set(state.selectedLessons);
-      list = list.filter(s => selected.has(lessonLabel(s.lesson)));
+      const categorized = playlistCategories(playlist).length>0;
+      list = list.filter(s => selected.has(lessonKey(s,categorized)));
     }
     const selectedNumbers=getSelectedNumbers();
     if(selectedNumbers.length){
       list=list.filter(s=>selectedNumbers.includes(String(sentenceNumber(s))));
     }
     const sort = els.sortSelect?.value || "asc";
-    const byLessonAndNumber = (a,b) =>
-      lessonNumber(a.lesson) - lessonNumber(b.lesson) ||
-      lessonLabel(a.lesson).localeCompare(lessonLabel(b.lesson)) ||
-      sentenceNumber(a) - sentenceNumber(b) ||
-      (Number(a.order)||0) - (Number(b.order)||0);
-    if (sort === "desc") list.sort((a,b)=>byLessonAndNumber(b,a));
-    else list.sort(byLessonAndNumber);
+    list = sortByLesson(playlist,list,sort==="desc");
     if(Array.isArray(playlist.shuffleOrder)&&playlist.shuffleOrder.length){
       const rank=new Map(playlist.shuffleOrder.map((id,index)=>[id,index]));
       list.sort((a,b)=>(rank.get(a.id)??Number.MAX_SAFE_INTEGER)-(rank.get(b.id)??Number.MAX_SAFE_INTEGER));
@@ -523,12 +574,23 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   function renderAll() {
     renderStudy();
     renderPlaylists();
-    if (!els.playlistDetail.classList.contains("hidden")) renderPlaylistDetail();
+    if (els.playlistDetail.classList.contains("hidden")) return;
+    // Large lists are slow to draw, so wait until the list is on screen again.
+    if ($("#playlistView").classList.contains("active")) renderPlaylistDetail();
+    else session.detailStale=true;
   }
 
   // Pick key expressions from the sentence's grammar/description notes.
   // Each match is escaped before insertion into HTML, so CSV text stays inert.
   function highlightSentencePattern(sentence){
+    const source=[sentence.english,sentence.pattern,sentence.structure,sentence.description].join("\u0000");
+    const cached=highlightCache.get(sentence);
+    if(cached?.source===source)return cached.html;
+    const html=buildSentenceHighlight(sentence);
+    highlightCache.set(sentence,{source,html});
+    return html;
+  }
+  function buildSentenceHighlight(sentence){
     const text=String(sentence.english||"");
     if(!text)return "";
     const lines=[String(sentence.pattern||""),String(sentence.structure||""),
@@ -733,6 +795,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     const p = currentPlaylist();
     const s = currentSentence();
     els.currentPlaylistName.textContent = p?.name || "플레이리스트 없음";
+    if(p&&s&&playlistCategories(p).length)els.currentPlaylistName.textContent+=` · ${categoryName(s)}`;
 
     if (!p || !s) {
       els.sentenceCounter.textContent = "0 / 0";
@@ -750,7 +813,8 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
     const idx = p.sentences.findIndex(x=>x.id===s.id);
     state.currentIndex = idx >= 0 ? idx : 0;
-    els.sentenceCounter.textContent = `${state.currentIndex+1} / ${p.sentences.length}`;
+    const scope=categorySentences(p),scopeIndex=scope.findIndex(x=>x.id===s.id);
+    els.sentenceCounter.textContent = scopeIndex>=0?`${scopeIndex+1} / ${scope.length}`:`${state.currentIndex+1} / ${p.sentences.length}`;
     const foreign=foreignSentence(s);
     if(foreign){
       els.englishText.classList.remove("missing-translation");
@@ -789,6 +853,8 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
         <div class="playlist-card-actions"><button type="button" class="playlist-share-btn" data-action="share-playlist">공유</button><button type="button" class="menu" data-action="rename-playlist" aria-label="플레이리스트 이름 변경" title="이름 변경">✎</button></div>
       </article>`;
     }).join("") : `<p class="muted">플레이리스트가 없습니다.</p>`;
+    const backupBtn=$("#backupPlaylistsBtn");
+    if(backupBtn)backupBtn.textContent=state.selectedPlaylistIds.length?`백업 (${state.selectedPlaylistIds.length})`:"백업";
     const delBtn=$("#deletePlaylistsBtn");
     if(delBtn){
       const n=state.selectedPlaylistIds.length;
@@ -797,16 +863,44 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     }
   }
 
+  function renderCategoryBar(p){
+    const bar=$("#categoryBar"),info=$("#categoryInfo"),categories=playlistCategories(p);
+    bar.classList.toggle("hidden",!categories.length);info.classList.toggle("hidden",!categories.length);
+    if(!categories.length){bar.innerHTML="";info.textContent="";return;}
+    const selected=selectedCategory(p),left=bar.scrollLeft;
+    bar.innerHTML=["",...categories].map(name=>`<button type="button" class="category-btn ${name===selected?"active":""}" data-category="${escapeHtml(name)}" aria-pressed="${name===selected}">${escapeHtml(name||"전체")}</button>`).join("");
+    bar.scrollLeft=left;
+    const active=bar.querySelector(".active"),box=bar.getBoundingClientRect(),item=active.getBoundingClientRect();
+    if(item.left<box.left)bar.scrollLeft-=box.left-item.left+8;
+    else if(item.right>box.right)bar.scrollLeft+=item.right-box.right+8;
+    info.textContent=`${selected||"전체"} · 레슨 ${playlistLessons(p).length.toLocaleString("ko-KR")}개 · 학습 항목 ${categorySentences(p).length.toLocaleString("ko-KR")}개`;
+  }
+  function selectCategory(category){
+    const p=currentPlaylist();if(!p||category===selectedCategory(p))return;
+    stopEverything({keepRecording:true});
+    p.selectedCategory=category;
+    state.selectedSentenceIds=[];state.selectedLessons=[];state.lessonSelectionNone=false;
+    state.selectedNumber="";state.selectedNumbers=[];state.numberSelectionNone=false;
+    const list=sortedSentences(p);
+    const first=(state.reviewOnly&&list.find(s=>s.review))||list[0];
+    if(first)state.currentSentenceId=first.id;
+    saveState();renderAll();
+  }
+
   function renderLessonPicker(p) {
-    const lessons=playlistLessons(p);
+    const entries=playlistLessons(p),lessons=entries.map(item=>item.key);
+    const categorized=playlistCategories(p).length>0;
+    const lessonText=new Map(entries.map(item=>[item.key,item.text]));
     const selected=state.selectedLessons||[];
-    const allLessons=!state.lessonSelectionNone&&(!selected.length||lessons.every(l=>selected.includes(l)));
     const chosenLessons=state.lessonSelectionNone?[]:selected.length?selected:lessons;
-    $("#lessonDropdownSummary").textContent=state.lessonSelectionNone?"선택 없음":allLessons?"전체":chosenLessons.length>2?`${chosenLessons.length}개 레슨`:chosenLessons.map(lessonOptionText).join(", ");
+    const chosenSet=new Set(chosenLessons);
+    const allLessons=!state.lessonSelectionNone&&lessons.every(l=>chosenSet.has(l));
+    $("#lessonDropdownSummary").textContent=state.lessonSelectionNone?"선택 없음":allLessons?"전체":chosenLessons.length>2?`${chosenLessons.length}개 레슨`:chosenLessons.map(l=>lessonText.get(l)||lessonOptionText(lessonFromKey(l))).join(", ");
     els.lessonPicker.innerHTML=`<label class="number-all ${allLessons?"active":""}"><input type="checkbox" data-lesson-all ${allLessons?"checked":""}>전체</label>`+
-      lessons.map(l=>`<label class="number-option"><input type="checkbox" data-lesson="${escapeHtml(l)}" ${chosenLessons.includes(l)?"checked":""}>${escapeHtml(lessonOptionText(l))}</label>`).join("");
+      lessons.map(l=>`<label class="number-option"><input type="checkbox" data-lesson="${escapeHtml(l)}" ${chosenSet.has(l)?"checked":""}>${escapeHtml(lessonText.get(l))}</label>`).join("");
     // Keep number options visible even when the last lesson is unchecked.
-    const matching=chosenLessons.length?p.sentences.filter(sentence=>chosenLessons.includes(lessonLabel(sentence.lesson))):p.sentences;
+    const scope=categorySentences(p);
+    const matching=chosenLessons.length?scope.filter(sentence=>chosenSet.has(lessonKey(sentence,categorized))):scope;
     const numbers=[...new Set(matching.map(sentenceNumber))].sort((a,b)=>a-b);
     const chosen=getSelectedNumbers();
     const allNumbers=!state.numberSelectionNone&&numbers.length>0&&(!chosen.length||numbers.every(n=>chosen.includes(String(n))));
@@ -816,6 +910,12 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   }
   function getSelectedNumbers(){
     return Array.isArray(state.selectedNumbers)&&state.selectedNumbers.length ? state.selectedNumbers.map(String) : state.selectedNumber ? [String(state.selectedNumber)] : [];
+  }
+  // Lesson/number filters belong to one playlist; clear them when moving to another.
+  function resetPlaylistFilters(){
+    state.reviewOnly=false;state.selectedSentenceIds=[];
+    state.selectedLessons=[];state.lessonSelectionNone=false;
+    state.selectedNumber="";state.selectedNumbers=[];state.numberSelectionNone=false;
   }
   function commitNumberSelection(){
     state.selectedSentenceIds=[];
@@ -935,6 +1035,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   function renderPlaylistDetail() {
     const p = currentPlaylist();
     if (!p) return;
+    session.detailStale=false;
     const reviewButton=$("#reviewOnlyBtn");
     reviewButton.classList.toggle("active",!!state.reviewOnly);
     reviewButton.setAttribute("aria-pressed",String(!!state.reviewOnly));
@@ -942,9 +1043,12 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     let list = sortedSentences(p);
     if (state.reviewOnly) list = list.filter(s=>s.review);
     els.detailTotal.textContent = `총 ${list.length}개 / 전체 ${p.sentences.length}개`;
+    renderCategoryBar(p);
     renderLessonPicker(p);
+    const categories=playlistCategories(p),showCategory=categories.length>0&&!selectedCategory(p);
+    const selectedIds=new Set(state.selectedSentenceIds);
     els.sentenceList.innerHTML = list.length ? list.map((s,i)=>{
-      const checked = state.selectedSentenceIds.includes(s.id);
+      const checked = selectedIds.has(s.id);
       const stateIcon = s.review ? "★" : s.completed ? "✓" : "○";
       return `<div class="sentence-row" data-sentence-id="${s.id}">
         <input class="sentence-check" type="checkbox" ${checked?"checked":""} aria-label="문장 선택">
@@ -953,6 +1057,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
           <div class="en ${foreignSentence(s)?"":"no-translation"}">${foreignSentence(s) && selectedTarget().field==="english" ? highlightSentencePattern(s) : escapeHtml(foreignSentence(s)||`${selectedTarget().name} 문장 없음`)}</div>
           ${s.korean ? `<div class="kr">${escapeHtml(s.korean)}</div>`:""}
           <div class="sentence-lesson">${escapeHtml(lessonDisplay(s.lesson))} · ${sentenceNumber(s)}번</div>
+          ${showCategory?`<div class="sentence-category">${escapeHtml(categoryName(s))}</div>`:""}
         </div>
         <button class="state" data-action="toggle-review" aria-label="복습">${stateIcon}</button>
       </div>`;
@@ -985,6 +1090,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     $("#settingsBtn").addEventListener("click",()=>els.settingsDialog.showModal());
     $("#addPlaylistBtn").addEventListener("click",()=>els.playlistDialog.showModal());
     $("#deletePlaylistsBtn").addEventListener("click", deleteSelectedPlaylists);
+    $("#backupPlaylistsBtn").addEventListener("click", backupPlaylists);
     $("#closePlaylistDetail").addEventListener("click",()=>els.playlistDetail.classList.add("hidden"));
     $("#addSentenceBtn").addEventListener("click",()=>openSentenceDialog());
 
@@ -1039,6 +1145,9 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       p.shuffleOrder=shuffle(p.sentences.map(sentence=>sentence.id));
       saveState();renderPlaylistDetail();toast("문장 순서를 섞었습니다.");
     });
+    $("#categoryBar").addEventListener("click",e=>{
+      const button=e.target.closest("[data-category]");if(button)selectCategory(button.dataset.category);
+    });
     bindLessonPicker();
     bindNumberPicker();
     bindDragSelection(els.lessonPicker,"data-lesson");
@@ -1050,9 +1159,10 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     $("#practiceSelectedBtn").addEventListener("click",()=>startSelectedPractice());
 
     $("#createPlaylistSubmit").addEventListener("click", createPlaylistFromDialog);
+    $("#cancelPlaylistBtn").addEventListener("click",()=>els.playlistDialog.close());
     $("#importFileInput").addEventListener("change",()=>{
       const file=$("#importFileInput").files[0];
-      if(file&&!$("#playlistNameInput").value.trim())$("#playlistNameInput").value=file.name.replace(/\.(csv|txt)$/i,"").replace(/_공유$/,"");
+      if(file&&!$("#playlistNameInput").value.trim())$("#playlistNameInput").value=file.name.replace(/\.(csv|txt)$/i,"").replace(/_(?:공유|백업_\d{8})(?:\s*\(\d+\))?$/,"");
     });
     $("#sentenceForm").addEventListener("submit",saveSentenceFromDialog);
     $("#sentenceEditorSelect").addEventListener("change",()=>{
@@ -1104,7 +1214,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     const shell=$("#appShell");let gesture=null,suppressClickUntil=0;
     const begin=(target,x,y,id)=>{
       gesture=null;
-      if(document.querySelector("dialog[open]")||target.closest("#lessonPicker,#numberPicker"))return;
+      if(document.querySelector("dialog[open]")||target.closest("#lessonPicker,#numberPicker,#categoryBar"))return;
       const view=target.closest(".view.active")||document.querySelector(".view.active");
       if(!view||!["studyView","playlistView"].includes(view.id))return;
       gesture={x,y,id,view:view.id,vertical:false};
@@ -1155,6 +1265,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     els.views.forEach(v=>v.classList.toggle("active",v.id===viewId));
     els.navBtns.forEach(b=>b.classList.toggle("active",b.dataset.view===viewId));
     if (viewId==="recordingsView") renderRecordings();
+    if (viewId==="playlistView"&&session.detailStale&&!els.playlistDetail.classList.contains("hidden")) renderPlaylistDetail();
   }
 
 
@@ -1165,8 +1276,9 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     state.playlists=state.playlists.filter(p=>!ids.includes(p.id));
     state.selectedPlaylistIds=[];
     if(!state.playlists.some(p=>p.id===state.currentPlaylistId)){
+      stopEverything();resetPlaylistFilters();
       state.currentPlaylistId=state.playlists[0]?.id||null;
-      state.currentSentenceId=state.playlists[0]?.sentences[0]?.id||null;
+      state.currentSentenceId=restoredSentenceId(state.playlists[0]);
       state.currentIndex=0;
     }
     saveState(); renderAll();
@@ -1202,7 +1314,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     state.selectedPlaylistIds=(state.selectedPlaylistIds||[]).filter(id=>state.playlists.some(playlist=>playlist.id===id));
     if(!state.playlists.some(playlist=>playlist.id===state.currentPlaylistId)){
       stopEverything();state.currentPlaylistId=state.playlists[0]?.id||null;
-      state.currentSentenceId=state.playlists[0]?.sentences[0]?.id||null;state.currentIndex=0;
+      state.currentSentenceId=restoredSentenceId(state.playlists[0]);state.currentIndex=0;
       state.selectedSentenceIds=[];state.selectedLessons=[];state.lessonSelectionNone=false;
       state.selectedNumbers=[];state.selectedNumber="";state.numberSelectionNone=false;state.reviewOnly=false;
     }
@@ -1290,13 +1402,14 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       els.playlistDetail.classList.remove("hidden");renderPlaylistDetail();return;
     }
     stopEverything();
+    if(p.id!==state.currentPlaylistId)resetPlaylistFilters();
     state.currentPlaylistId=p.id;
-    state.currentSentenceId=p.sentences[0]?.id||null;
+    state.currentSentenceId=restoredSentenceId(p);
     state.currentIndex=0;
     saveState();
 
     if (e.target.closest('[data-action="play-playlist"]')) {
-      switchView("studyView"); renderStudy(); startPlaylistPractice();
+      switchView("studyView"); renderAll(); startPlaylistPractice();
     } else {
       state.reviewOnly=false; state.selectedSentenceIds=[]; state.selectedLessons=[];state.lessonSelectionNone=false; state.selectedNumber="";state.selectedNumbers=[];state.numberSelectionNone=false;
       els.playlistDetail.classList.remove("hidden"); renderPlaylistDetail(); renderStudy();
@@ -1364,10 +1477,10 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function playlistShareCsv(playlist){
     const quote=value=>'"'+String(value??"").replace(/"/g,'""')+'"';
-    const rows=[["LESSON","순번","EXAMPLE_EN","EXAMPLE_JA","EXAMPLE_ES","EXAMPLE_DE","EXAMPLE_FR","EXAMPLE_KR","DESCRIPTION"]];
+    const rows=[["CATEGORY","LESSON","순번","EXAMPLE_EN","EXAMPLE_JA","EXAMPLE_ES","EXAMPLE_DE","EXAMPLE_FR","EXAMPLE_KR","DESCRIPTION"]];
     // Share only learning content; never include personal learning state or IDs.
-    const sentences=[...playlist.sentences].sort((a,b)=>lessonNumber(a.lesson)-lessonNumber(b.lesson)||lessonLabel(a.lesson).localeCompare(lessonLabel(b.lesson))||sentenceNumber(a)-sentenceNumber(b));
-    for(const sentence of sentences)rows.push([sentence.lesson,sentenceNumber(sentence),sentence.english,sentence.japanese,sentence.spanish,sentence.german,sentence.french,sentence.korean,sentence.description]);
+    const sentences=sortByLesson(playlist,playlist.sentences);
+    for(const sentence of sentences)rows.push([sentenceCategory(sentence),sentence.lesson,sentenceNumber(sentence),sentence.english,sentence.japanese,sentence.spanish,sentence.german,sentence.french,sentence.korean,sentence.description]);
     return "\uFEFF"+rows.map(row=>row.map(quote).join(",")).join("\r\n");
   }
   async function sharePlaylistFile(playlist){
@@ -1384,6 +1497,37 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     downloadBlob(blob,name);toast("공유 파일을 저장했습니다. 이 파일을 받는 분에게 보내 주세요.");
   }
 
+  // Backup CSV: same columns the importer reads, plus stars and completion marks.
+  function playlistBackupCsv(playlist){
+    const quote=value=>'"'+String(value??"").replace(/"/g,'""')+'"';
+    const wordColumns=[1,2].flatMap(n=>[`WORD_${n}`,`WORD_${n}_MEANING`,`WORD_${n}_PRONUNCIATION`,`WORD_${n}_POS`]);
+    const rows=[["CATEGORY","ORDER","LESSON","순번","EXAMPLE_EN","EXAMPLE_JA","EXAMPLE_ES","EXAMPLE_DE","EXAMPLE_FR","EXAMPLE_KR","DESCRIPTION","GRAMMAR","STRUCTURE","REVIEW","COMPLETED",...wordColumns]];
+    for(const s of playlist.sentences){
+      const words=[0,1].flatMap(i=>{const w=s.words?.[i]||{};return [w.word,w.meaning,w.pronunciation,w.pos];});
+      rows.push([sentenceCategory(s),s.order,s.lesson,sentenceNumber(s),s.english,s.japanese,s.spanish,s.german,s.french,s.korean,s.description,s.grammar,s.structure,s.review?1:"",s.completed?1:"",...words]);
+    }
+    return "\uFEFF"+rows.map(row=>row.map(quote).join(",")).join("\r\n");
+  }
+  // Back up the checked playlists, or all of them when none is checked.
+  async function backupPlaylists(){
+    const ids=state.selectedPlaylistIds||[];
+    const targets=state.playlists.filter(p=>p.sentences.length&&(!ids.length||ids.includes(p.id)));
+    if(!targets.length){toast("백업할 문장이 없습니다.");return;}
+    const date=recordingDateCode(Date.now()),used=new Set();
+    const files=targets.map(p=>{
+      const base=p.name.replace(/[\\/:*?"<>|]/g,"_")||"플레이리스트";
+      let name=base,n=2;while(used.has(name))name=`${base} (${n++})`;used.add(name);
+      return new File([playlistBackupCsv(p)],`${name}_백업_${date}.csv`,{type:"text/csv"});
+    });
+    // Phones: the share sheet can save to Files/Drive. Computers: plain download.
+    if(window.matchMedia("(pointer:coarse)").matches&&navigator.share&&navigator.canShare?.({files})){
+      try{await navigator.share({files,title:"FLORA 백업"});return;}
+      catch(error){if(error.name==="AbortError")return;console.warn(error);}
+    }
+    for(const file of files){downloadBlob(file,file.name);await sleep(300);}
+    toast(`플레이리스트 ${files.length}개를 CSV로 백업했습니다.`);
+  }
+
   function createPlaylistFromDialog(e) {
     e.preventDefault();
     let name=$("#playlistNameInput").value.trim();
@@ -1394,22 +1538,41 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       while(state.playlists.some(p=>p.name===name))name=`${original} (${suffix++})`;
     }
     let p=file?null:state.playlists.find(x=>x.name===name);
-    if(!p){ p={id:uid(),name,description:"",sentences:[]}; state.playlists.push(p); }
-    state.currentPlaylistId=p.id; state.currentSentenceId=null; state.selectedLessons=[];state.lessonSelectionNone=false; state.selectedNumber="";state.selectedNumbers=[];state.numberSelectionNone=false;
+    const isNew=!p;
+    if(isNew)p={id:uid(),name,description:"",sentences:[]};
+    // Register only when ready, so a failed import leaves nothing behind.
+    const activate=()=>{
+      if(isNew)state.playlists.push(p);
+      stopEverything();resetPlaylistFilters();
+      state.currentPlaylistId=p.id;state.currentSentenceId=restoredSentenceId(p);state.currentIndex=0;
+    };
     if(file) {
       importFileToPlaylist(file,p).then(()=>{
-        normalizeSentenceNumbers(state);
-        state.currentSentenceId=p.sentences[0]?.id||null; saveState(); renderAll();
+        activate();normalizeSentenceNumbers(state);
+        try{saveState();}
+        catch(error){
+          state.playlists=state.playlists.filter(x=>x!==p);
+          state.currentPlaylistId=state.playlists[0]?.id||null;state.currentSentenceId=restoredSentenceId(state.playlists[0]);
+          renderAll();
+          throw new Error("저장 공간이 부족해 가져오지 못했습니다.");
+        }
+        renderAll();
         els.playlistDialog.close(); $("#playlistForm").reset();
         toast(`"${name}"에 ${p.sentences.length}개 문장을 가져왔습니다.`);
       }).catch(err=>{console.error(err);toast(err.message||"파일을 읽지 못했습니다.");});
     } else {
-      saveState(); els.playlistDialog.close(); $("#playlistForm").reset(); renderAll(); toast("플레이리스트를 추가했습니다.");
+      activate();saveState(); els.playlistDialog.close(); $("#playlistForm").reset(); renderAll(); toast("플레이리스트를 추가했습니다.");
     }
   }
 
+  // Excel's default Korean CSV is CP949; "euc-kr" in browsers covers CP949.
+  async function readTextFile(file){
+    const bytes=await readRecordingBytes(file);
+    try{return new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
+    catch{return new TextDecoder("euc-kr").decode(bytes);}
+  }
   async function importFileToPlaylist(file,p) {
-    const text=await file.text();
+    const text=await readTextFile(file);
     if(file.name.toLowerCase().endsWith(".txt")) {
       p.sentences=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((english,i)=>newSentence({english,order:i+1}));
       return;
@@ -1425,6 +1588,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
       const imported=rows.slice(1).filter(r=>r.some(Boolean)).map((r,i)=>{
         const v=(name)=>r[headers.indexOf(name)]??"";
         return newSentence({
+          category:(v("CATEGORY")||v("카테고리")).trim(),
           order:Number(v("ORDER"))||i+1, lesson:v("LESSON")||v("레슨")||v("DAY"),
           number: Number(v("순번")||v("NUMBER")||v("SEQUENCE")||v("SEQ"))||null,
           english:v("ENGLISH")||v("EXAMPLE_EN"),
@@ -1432,12 +1596,13 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
           spanish:v("SPANISH")||v("EXAMPLE_ES"),
           german:v("GERMAN")||v("EXAMPLE_DE"),
           french:v("FRENCH")||v("EXAMPLE_FR"),
-          korean:v("KOREAN")||v("EXAMPLE_KR"), description:v("DESCRIPTION")||v("설명"),
+          korean:v("KOREAN")||v("EXAMPLE_KR"), description:(v("DESCRIPTION")||v("설명")).replace(/\r\n?/g,"\n"),
           grammar:v("GRAMMAR"), structure:v("STRUCTURE"),
+          review:v("REVIEW")==="1", completed:v("COMPLETED")==="1",
           words:[
             {word:v("WORD_1"),meaning:v("WORD_1_MEANING"),pronunciation:v("WORD_1_PRONUNCIATION"),pos:v("WORD_1_POS")},
             {word:v("WORD_2"),meaning:v("WORD_2_MEANING"),pronunciation:v("WORD_2_PRONUNCIATION"),pos:v("WORD_2_POS")}
-          ]
+          ].filter(w=>w.word||w.meaning||w.pronunciation||w.pos)
         });
       }).filter(hasForeignSentence);
       if(!imported.length) throw new Error("가져올 외국어 문장이 없습니다. 파일 내용을 확인해 주세요.");
@@ -1466,22 +1631,28 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
 
   function newSentence(data={}) {
     return {
-      id:uid(),order:data.order||1,lesson:data.lesson||"",number:data.number||null,
+      id:uid(),order:data.order||1,category:data.category||"",lesson:data.lesson||"",number:data.number||null,
       english:data.english||"",japanese:data.japanese||"",spanish:data.spanish||"",german:data.german||"",french:data.french||"",
       korean:data.korean||"",description:data.description||"",
       grammar:data.grammar||"",structure:data.structure||"",words:data.words||[],memo:data.memo||"",
-      review:false,completed:false,lastStudiedAt:null
+      review:!!data.review,completed:!!data.completed,lastStudiedAt:null
     };
   }
 
   function openSentenceDialog(s=null) {
     const p=currentPlaylist();if(!p){toast("먼저 플레이리스트를 선택해 주세요.");return;}
-    const choices=[...p.sentences].sort((a,b)=>lessonNumber(a.lesson)-lessonNumber(b.lesson)||lessonLabel(a.lesson).localeCompare(lessonLabel(b.lesson))||sentenceNumber(a)-sentenceNumber(b));
-    $("#sentenceEditorSelect").innerHTML='<option value="">＋ 새 문장 추가</option>'+choices.map(item=>`<option value="${escapeHtml(item.id)}">${escapeHtml(lessonDisplay(item.lesson))} · ${sentenceNumber(item)}번 · ${escapeHtml((foreignSentence(item)||item.english||item.korean||"").slice(0,65))}</option>`).join("");
+    const choices=sortByLesson(p,p.sentences);
+    const categorized=playlistCategories(p).length>0;
+    $("#sentenceEditorSelect").innerHTML='<option value="">＋ 새 문장 추가</option>'+choices.map(item=>`<option value="${escapeHtml(item.id)}">${categorized?`${escapeHtml(categoryName(item))} · `:""}${escapeHtml(lessonDisplay(item.lesson))} · ${sentenceNumber(item)}번 · ${escapeHtml((foreignSentence(item)||item.english||item.korean||"").slice(0,65))}</option>`).join("");
     $("#sentenceEditorSelect").value=s?.id||"";
     $("#saveSentenceBtn").textContent=s?"수정 저장":"추가";
-    const lesson=s?.lesson||(state.selectedLessons?.length===1?lessonDisplay(state.selectedLessons[0]).replace(/^레슨\s*/,""):currentSentence()?.lesson)||"1";
-    const existing=p.sentences.filter(item=>lessonLabel(item.lesson)===lessonLabel(lesson));
+    const lesson=s?.lesson||(state.selectedLessons?.length===1?lessonDisplay(lessonFromKey(state.selectedLessons[0])).replace(/^레슨\s*/,""):currentSentence()?.lesson)||"1";
+    // New sentences join the category being viewed (or the file's only category).
+    const chosen=selectedCategory(p);
+    const category=s?sentenceCategory(s):!categorized?sentenceCategory(p.sentences.find(sentenceCategory)):chosen?(chosen===UNCATEGORIZED?"":chosen):sentenceCategory(currentSentence());
+    $("#categoryInput").value=category;
+    $("#categoryField").classList.toggle("hidden",!categorized);
+    const existing=p.sentences.filter(item=>sentenceCategory(item)===category&&lessonLabel(item.lesson)===lessonLabel(lesson));
     const next=existing.reduce((max,item)=>Math.max(max,sentenceNumber(item)),0)+1;
     $("#sentenceDialogTitle").textContent=s?"문장 수정":"문장 추가";
     $("#editingSentenceId").value=s?.id||"";
@@ -1500,20 +1671,24 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     const form=$("#sentenceForm");if(!form.reportValidity())return;
     const p=currentPlaylist();if(!p)return;
     const id=$("#editingSentenceId").value;
+    const category=$("#categoryInput").value.trim();
     const lesson=$("#lessonInput").value.trim();
     const number=Number($("#numberInput").value);
     const foreign=$("#englishInput").value.trim();
     if(!lesson||!foreign||!Number.isSafeInteger(number)||number<1){toast(`레슨·순번·${selectedTarget().name} 문장을 확인해 주세요.`);return;}
-    if(p.sentences.some(item=>item.id!==id&&lessonLabel(item.lesson)===lessonLabel(lesson)&&sentenceNumber(item)===number)){
+    if(p.sentences.some(item=>item.id!==id&&sentenceCategory(item)===category&&lessonLabel(item.lesson)===lessonLabel(lesson)&&sentenceNumber(item)===number)){
       toast("같은 레슨에 해당 순번이 이미 있습니다. 다른 순번을 입력해 주세요.");return;
     }
     let sentence=p.sentences.find(item=>item.id===id);
     if(id&&!sentence){toast("수정할 문장을 찾지 못했습니다.");return;}
     stopEverything();
     if(!sentence){sentence=newSentence({order:p.sentences.length+1});p.sentences.push(sentence);}
-    Object.assign(sentence,{lesson,number,[selectedTarget().field]:foreign,korean:$("#koreanInput").value.trim(),description:$("#descriptionInput").value.trim()});
+    Object.assign(sentence,{category,lesson,number,[selectedTarget().field]:foreign,korean:$("#koreanInput").value.trim(),description:$("#descriptionInput").value.trim()});
     state.currentSentenceId=sentence.id;
-    if(state.selectedLessons?.length&&!state.selectedLessons.includes(lessonLabel(lesson)))state.selectedLessons=[];state.lessonSelectionNone=false;
+    if(selectedCategory(p)&&selectedCategory(p)!==categoryName(sentence))p.selectedCategory="";
+    pruneLessonSelection(p);
+    if(!state.selectedLessons.includes(lessonKey(sentence,playlistCategories(p).length>0)))state.selectedLessons=[];
+    state.lessonSelectionNone=false;
     if(getSelectedNumbers().length&&!getSelectedNumbers().includes(String(number))){state.selectedNumbers=[];state.numberSelectionNone=false;state.selectedNumber="";}
     saveState();els.sentenceDialog.close();renderAll();toast(id?"문장을 수정했습니다.":"문장을 추가했습니다.");
   }
@@ -1525,7 +1700,11 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
     stopEverything();
     p.sentences.splice(index,1);
     state.selectedSentenceIds=state.selectedSentenceIds.filter(selected=>selected!==id);
-    if(state.currentSentenceId===id)state.currentSentenceId=p.sentences[Math.min(index,p.sentences.length-1)]?.id||null;
+    pruneLessonSelection(p);
+    if(state.currentSentenceId===id){
+      const next=p.sentences[Math.min(index,p.sentences.length-1)],chosen=selectedCategory(p);
+      state.currentSentenceId=(chosen&&categoryName(next)!==chosen?sortedSentences(p)[0]:next)?.id||next?.id||null;
+    }
     saveState();if(els.sentenceDialog.open)els.sentenceDialog.close();renderAll();toast("문장을 삭제했습니다.");
   }
 
@@ -1601,6 +1780,7 @@ a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buff
   async function startPlaylistPractice() {
     const p=currentPlaylist(); if(!p?.sentences.length)return;
     let list=sortedSentences(p); if(state.reviewOnly)list=list.filter(s=>s.review);
+    if(!list.length){toast(state.reviewOnly?"별표 표시한 복습 문장이 없습니다.":"재생할 문장이 없습니다. 레슨·순번 선택을 확인해 주세요.");return;}
     stopEverything();
     switchView("studyView");
     await runQueue(list);

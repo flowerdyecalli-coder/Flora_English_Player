@@ -465,3 +465,12 @@ dialog{border:0;border-radius:22px;padding:0;width:min(calc(100% - 28px),460px);
   color: #414b57;
   font-weight: 600;
 }
+
+/* v01.063: optional CATEGORY filter above the lesson toolbar. */
+.category-bar{display:flex;gap:6px;overflow-x:auto;margin-top:14px;padding-bottom:4px;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:thin}
+.category-btn{flex:0 0 auto;border:1px solid #d5e1ea;border-radius:10px;background:#e8f1f8;color:#365369;font-weight:700;font-size:15px;padding:9px 14px;min-height:42px;white-space:nowrap}
+.category-btn.active{background:#2d6985;border-color:#2d6985;color:#fff}
+#appShell #categoryBar,#appShell #categoryBar button{touch-action:pan-x pan-y pinch-zoom}
+.sentence-category{margin-top:4px;font-size:12px;color:#9aa0a6}
+/* v01.063: show every description line instead of a four-line scroll box. */
+#studyView .description-text{max-height:none;overflow-y:visible}
